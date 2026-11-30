@@ -1,0 +1,93 @@
+{{- $parts := include "irmy.parts" . | fromYaml }}
+{{- $mcpMode := ternary "reads, changes and deletes data" (ternary "reads and changes data" "read-only" .Values.api.mcp.writeEnabled) .Values.api.mcp.destructiveEnabled -}}
+IRMy {{ .Chart.AppVersion }} — release {{ .Release.Name }} in namespace {{ include "irmy.namespace" . }}
+
+  kubectl get pods -n {{ include "irmy.namespace" . }}
+
+Every service that uses the database runs the schema migrations first, as its
+init container (db-migrator). A pod stuck in Init points there:
+
+  kubectl logs -n {{ include "irmy.namespace" . }} deploy/{{ include "irmy.componentName" (dict "component" "user-management" "ctx" .) }} -c db-migrator
+
+ACCESS
+
+  UI: {{ .Values.externalAccess.protocol }}://{{ .Values.externalAccess.app.host }}/
+{{- if .Values.httpRoute.enabled }}
+
+  Routed by HTTPRoutes. If one does not attach, check that the Gateway's
+  listener accepts routes from this namespace (allowedRoutes.namespaces).
+{{- else if .Values.ingress.enabled }}
+
+  Routed by Ingresses.
+{{- else if eq .Values.proxy.service.type "LoadBalancer" }}
+
+  The proxy is a LoadBalancer. Point {{ .Values.externalAccess.app.host }} at its address:
+
+    kubectl get svc -n {{ include "irmy.namespace" . }} {{ include "irmy.componentName" (dict "component" "proxy" "ctx" .) }}
+{{- else }}
+
+  Neither ingress nor httpRoute is enabled. Port-forward:
+
+    kubectl port-forward -n {{ include "irmy.namespace" . }} \
+      svc/{{ include "irmy.componentName" (dict "component" "proxy" "ctx" .) }} 8080:{{ .Values.proxy.service.port }}
+
+  ...or point your own Ingress at the proxy Service with a single "/" rule.
+  Nothing rewrites paths, so no rewrite annotations are needed.
+{{- if or $parts.alerts.own $parts.plugins.own $parts.api.own $parts.mcp.own }}
+  Parts with a host of their own then need a route of their own as well.
+{{- end }}
+{{- end }}
+{{- if $parts.alerts.on }}
+
+  Webhooks: {{ $parts.alerts.url }}/alerts/<connection id>
+{{- else }}
+
+  Webhooks: not exposed (externalAccess.alerts.enabled is false).
+{{- end }}
+{{- if $parts.plugins.on }}
+
+  Plugin callbacks: {{ $parts.plugins.url }}{{ include "irmy.pluginInboundPath" . }}/<plugin>/...
+{{- else }}
+
+  Plugin callbacks: not exposed. Plugins that need a third party to call back
+  (OAuth redirects, webhooks) will not work.
+{{- end }}
+{{- if $parts.api.on }}
+
+  API for service accounts: {{ $parts.api.url }}/
+  (documentation at {{ $parts.api.url }}/swagger)
+{{- else if .Values.api.enabled }}
+
+  API for service accounts: not exposed (externalAccess.api.enabled is false).
+{{- end }}
+{{- if $parts.mcp.on }}
+
+  MCP server for AI assistants: {{ $parts.mcp.url }}
+  ({{ $mcpMode }}; header "Authorization: Bearer <service account key>")
+{{- end }}
+{{- if and (or $parts.api.on $parts.mcp.on) (not .Values.api.forwardedAllowIps) }}
+
+  api.forwardedAllowIps is empty, so api sees every client as the address of
+  the proxy or your Ingress / Gateway, and limits failed key exchanges for all
+  of them together.
+{{- end }}
+{{- if .Values.redis.deploy }}
+
+  The cache (Valkey) runs inside this release ({{ include "irmy.redisHost" . }}),
+  so redis.host/redis.port in your values are ignored.
+{{- end }}
+
+SECRET ROTATION
+
+  The chart rolls pods when its own ConfigMaps change, but it cannot see edits
+  to your Secrets. After rotating one:
+
+    kubectl rollout restart deployment -n {{ include "irmy.namespace" . }} -l app.kubernetes.io/part-of=irmy
+
+UNINSTALL
+
+  `helm uninstall` leaves the cache's volume (PVC) behind, if there is one.
+{{- if .Values.global.createNamespace }}
+  The namespace {{ include "irmy.namespace" . }} was created by this release and is deleted
+  with it, everything in it included.
+{{- end }}

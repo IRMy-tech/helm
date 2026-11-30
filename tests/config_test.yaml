@@ -1,0 +1,46 @@
+suite: global_config.yaml carries the garbage-collection block
+templates:
+  - templates/shared/configmap.yaml
+values:
+  - values/required.yaml
+tests:
+  - it: renders garbage collection switched off, with no retention, by default
+    documentSelector:
+      path: metadata.name
+      value: RELEASE-NAME-irmy-config
+    asserts:
+      - matchRegex:
+          path: data["global_config.yaml"]
+          pattern: "garbageCollection:\\n  enabled: false\\n  schedule: \"0 3 \\* \\* \\*\"\\n  batchSize: 5000\\n  maxDurationMinutes: 20\\n?$"
+      - notMatchRegex:
+          path: data["global_config.yaml"]
+          pattern: retentionMonths
+
+  - it: renders the schedule and the retention of every kind that is set
+    documentSelector:
+      path: metadata.name
+      value: RELEASE-NAME-irmy-config
+    set:
+      garbageCollection:
+        enabled: true
+        schedule: "30 1 * * *"
+        batchSize: 1000
+        maxDurationMinutes: 10
+        retentionMonths:
+          alerts: 12
+          auditLog: 36
+    asserts:
+      - matchRegex:
+          path: data["global_config.yaml"]
+          pattern: "garbageCollection:\\n  enabled: true\\n  schedule: \"30 1 \\* \\* \\*\"\\n  batchSize: 1000\\n  maxDurationMinutes: 10\\n  retentionMonths:\\n    alerts: 12\\n    auditLog: 36"
+
+  - it: quotes the strings it writes, so a value like "on" or "1e3" stays a string
+    template: templates/shared/configmap.yaml
+    documentIndex: 0
+    set:
+      postgresql.database: "on"
+      postgresql.schema: "1e3"
+    asserts:
+      - matchRegex:
+          path: data["global_config.yaml"]
+          pattern: "irmyHost: \"irmy.example.com\"\\nirmyProtocol: \"https\"\\npostgreSQLHost: \"postgres.example.internal\"\\npostgreSQLPort: 5432\\npostgreSQLDatabaseName: \"on\"\\npostgreSQLSchemaName: \"1e3\"\\nrabbitmqHost: \"rabbitmq.example.internal\""

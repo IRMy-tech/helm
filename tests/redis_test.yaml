@@ -1,0 +1,78 @@
+suite: the bundled cache (Valkey)
+templates:
+  - templates/redis/statefulset.yaml
+  - templates/redis/service.yaml
+  - templates/shared/configmap.yaml
+values:
+  - values/required.yaml
+set:
+  redis.deploy: true
+  redis.auth.secretName: ""
+tests:
+  - it: renders nothing unless deploy is on
+    template: templates/redis/statefulset.yaml
+    set:
+      redis.deploy: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: runs the Valkey image pinned in the chart and probes it with valkey-cli
+    template: templates/redis/statefulset.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: "^ghcr\\.io/irmy-tech/valkey:\\d+\\.\\d+\\.\\d+-alpine$"
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.exec.command
+          value:
+            - valkey-cli
+            - ping
+
+  - it: uses the chart's ServiceAccount without an API token
+    template: templates/redis/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: irmy
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+
+  - it: names a headless Service as its serviceName
+    template: templates/redis/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.serviceName
+          value: RELEASE-NAME-irmy-redis-headless
+
+  - it: renders the normal and the headless Service
+    template: templates/redis/service.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 1
+        equal:
+          path: spec.clusterIP
+          value: None
+
+  - it: appends only with persistence
+    template: templates/redis/statefulset.yaml
+    set:
+      redis.persistence.enabled: false
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --appendonly
+            - "no"
+      - notExists:
+          path: spec.volumeClaimTemplates
+
+  - it: points the services at the bundled cache
+    template: templates/shared/configmap.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: data["global_config.yaml"]
+          pattern: "redisHost: \"RELEASE-NAME-irmy-redis\\.irmy\\.svc\\.cluster\\.local\"\\nredisPort: 6379"

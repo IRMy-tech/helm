@@ -1,0 +1,3 @@
+{{- include "irmy.backendDeployment" (dict
+     "component" "incident-management" "vals" .Values.incidentManagement
+     "secrets" (list "postgresql" "rabbitmq" "redis" "hmac" "jwtPublic") "ctx" .) }}

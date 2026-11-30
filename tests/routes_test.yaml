@@ -1,0 +1,309 @@
+suite: what is served where — the proxy on app.host, and the parts with hosts of their own
+templates:
+  - templates/proxy/configmap.yaml
+  - templates/ui/configmap.yaml
+  - templates/ingress.yaml
+  - templates/httproute.yaml
+values:
+  - values/required.yaml
+tests:
+  - it: the proxy routes every backend under its prefix, and / to the UI
+    template: templates/proxy/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "location /user_management/ \\{"
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "location /application_management/ \\{"
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "location /connection_management/ \\{"
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "location /incident_management/ \\{"
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "location /plugin_management/ \\{"
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "location /analytics/ \\{"
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "location /audit_log/ \\{"
+      - notMatchRegex:
+          path: data["default.conf"]
+          pattern: "location /scheduler/"
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "location / \\{"
+
+  - it: the proxy answers its own probes, apart from the UI
+    template: templates/proxy/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "location = /healthz \\{\\n\\s+access_log off;\\n\\s+default_type text/plain;\\n\\s+return 200"
+
+  - it: passes the edge's X-Forwarded-Proto and the client's Host in every location
+    template: templates/proxy/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "map \\$http_x_forwarded_proto \\$forwarded_proto \\{\\n\\s+default \\$http_x_forwarded_proto;\\n\\s+''\\s+\\$scheme;"
+      # one per proxied location: 7 backends + alerts + plugins + api + the UI
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "(?s)(proxy_set_header X-Forwarded-Proto \\$forwarded_proto;.*){11}"
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "(?s)(proxy_set_header Host \\$host;.*){11}"
+
+  - it: serves webhooks, plugin callbacks, the API and MCP on app.host by default
+    template: templates/proxy/configmap.yaml
+    set:
+      api.mcp.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "location /alert_listener/ \\{"
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "location /api/interface/ \\{"
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "location /public-api/ \\{"
+      - notMatchRegex:
+          path: data["default.conf"]
+          pattern: "location = /public-api/mcp"
+
+  - it: sandboxes plugin responses on app.host
+    template: templates/proxy/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "location /api/interface/ \\{[^}]*add_header Content-Security-Policy \"sandbox\" always;[^}]*add_header X-Content-Type-Options \"nosniff\" always;"
+
+  - it: does not serve a part with a host of its own, or a part that is off
+    template: templates/proxy/configmap.yaml
+    set:
+      externalAccess.alerts.host: alerts.example.com
+      externalAccess.plugins.enabled: false
+      externalAccess.api.host: api.example.com
+    asserts:
+      - notMatchRegex:
+          path: data["default.conf"]
+          pattern: "location /alert_listener/"
+      - notMatchRegex:
+          path: data["default.conf"]
+          pattern: "location /api/interface/"
+      - notMatchRegex:
+          path: data["default.conf"]
+          pattern: "location /public-api/"
+
+  - it: keeps MCP off app.host when it is off, even with the API there
+    template: templates/proxy/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "location = /public-api/mcp \\{\\n\\s+return 404;"
+
+  - it: serves MCP alone on app.host when the API is not exposed
+    template: templates/proxy/configmap.yaml
+    set:
+      externalAccess.api.enabled: false
+      api.mcp.enabled: true
+    asserts:
+      - notMatchRegex:
+          path: data["default.conf"]
+          pattern: "location /public-api/ "
+      - matchRegex:
+          path: data["default.conf"]
+          pattern: "location = /public-api/mcp \\{\\n\\s+# Resolved"
+
+  - it: serves nothing of api when it is not deployed
+    template: templates/proxy/configmap.yaml
+    set:
+      api.enabled: false
+      api.mcp.enabled: true
+    asserts:
+      - notMatchRegex:
+          path: data["default.conf"]
+          pattern: "public-api"
+
+  - it: the UI (and api, which reads the same list) knows every backend the proxy routes
+    template: templates/ui/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "- name: user_management\\n *value: \"/user_management\""
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "- name: application_management\\n *value: \"/application_management\""
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "- name: connection_management\\n *value: \"/connection_management\""
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "- name: incident_management\\n *value: \"/incident_management\""
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "- name: plugin_management\\n *value: \"/plugin_management\""
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "- name: analytics\\n *value: \"/analytics\""
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "- name: audit_log\\n *value: \"/audit_log\""
+
+  - it: lists no backend in the UI that the proxy does not route
+    template: templates/ui/configmap.yaml
+    asserts:
+      # exactly 7 entries (each one checked above), and no eighth after them
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "prefixPath:\\n(?: +- name: \\w+\\n +value: \"[^\"]+\"\\n){7}(?: *[a-zA-Z]|\\s*$)"
+
+  - it: shows the UI webhook and plugin URLs on app.host by default
+    template: templates/ui/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "alertsHost: \"irmy.example.com\"\\n\\s+pluginsHost: \"irmy.example.com\"\\n\\s+alertsUrl: \"https://irmy.example.com/alert_listener\"\\n\\s+pluginsUrl: \"https://irmy.example.com\""
+
+  - it: shows the UI the hosts of their own when set
+    template: templates/ui/configmap.yaml
+    set:
+      externalAccess.alerts.host: alerts.example.com
+      externalAccess.plugins.host: plugins.example.com
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: "alertsHost: \"alerts.example.com\"\\n\\s+pluginsHost: \"plugins.example.com\"\\n\\s+alertsUrl: \"https://alerts.example.com\"\\n\\s+pluginsUrl: \"https://plugins.example.com\""
+
+  - it: one Ingress for app.host when no part has a host of its own
+    template: templates/ingress.yaml
+    set:
+      ingress.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.rules[0].host
+          value: irmy.example.com
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service.name
+          value: RELEASE-NAME-irmy-proxy
+
+  - it: an Ingress of its own for each part with a host, with its own class and TLS
+    template: templates/ingress.yaml
+    set:
+      ingress.enabled: true
+      ingress.className: internal
+      ingress.annotations:
+        a: all
+      externalAccess.plugins.host: plugins.example.com
+      ingress.plugins.className: public
+      ingress.plugins.annotations:
+        b: plugins
+      ingress.plugins.tls:
+        - secretName: plugins-tls
+          hosts:
+            - plugins.example.com
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 0
+        equal:
+          path: spec.ingressClassName
+          value: internal
+      - documentIndex: 1
+        equal:
+          path: spec.ingressClassName
+          value: public
+      - documentIndex: 1
+        equal:
+          path: metadata.annotations
+          value:
+            a: all
+            b: plugins
+      - documentIndex: 1
+        equal:
+          path: spec.rules[0].http.paths[0].path
+          value: /api/interface
+      - documentIndex: 1
+        equal:
+          path: spec.tls[0].secretName
+          value: plugins-tls
+
+  - it: the mcp Ingress publishes only /mcp, and only when MCP is on
+    template: templates/ingress.yaml
+    set:
+      ingress.enabled: true
+      externalAccess.mcp.host: mcp.example.com
+      api.mcp.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 1
+        equal:
+          path: spec.rules[0].http.paths[0].path
+          value: /mcp
+      - documentIndex: 1
+        equal:
+          path: spec.rules[0].http.paths[0].backend.service.name
+          value: RELEASE-NAME-irmy-api
+
+  - it: HTTPRoutes take the shared parentRefs, or a part's own
+    template: templates/httproute.yaml
+    set:
+      httpRoute.enabled: true
+      httpRoute.parentRefs:
+        - name: internal
+      externalAccess.alerts.host: alerts.example.com
+      httpRoute.alerts.parentRefs:
+        - name: public
+    asserts:
+      - hasDocuments:
+          count: 2
+      - documentIndex: 0
+        equal:
+          path: spec.parentRefs[0].name
+          value: internal
+      - documentIndex: 1
+        equal:
+          path: spec.parentRefs[0].name
+          value: public
+      - documentIndex: 1
+        equal:
+          path: spec.hostnames[0]
+          value: alerts.example.com
+      - documentIndex: 1
+        equal:
+          path: spec.rules[0].backendRefs[0]
+          value:
+            name: RELEASE-NAME-irmy-alert-listener
+            port: 8080
+
+  - it: the plugins HTTPRoute publishes only the inbound path plugin-management advertises
+    template: templates/httproute.yaml
+    set:
+      httpRoute.enabled: true
+      httpRoute.parentRefs:
+        - name: gw
+      externalAccess.plugins.host: plugins.example.com
+    asserts:
+      - documentIndex: 1
+        equal:
+          path: spec.rules[0].matches[0].path
+          value:
+            type: PathPrefix
+            value: /api/interface
+
+  - it: needs parentRefs for an HTTPRoute
+    template: templates/httproute.yaml
+    set:
+      httpRoute.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "httpRoute.parentRefs (or httpRoute.app.parentRefs) is required: an HTTPRoute must name the Gateway it attaches to"

@@ -1,0 +1,32 @@
+{{/*
+  service.type matters: without an Ingress controller, LoadBalancer/NodePort is
+  the only way in.
+*/}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" "proxy" "ctx" .) }}
+  namespace: {{ include "irmy.namespace" . }}
+  labels:
+    {{- include "irmy.componentLabels" (dict "component" "proxy" "ctx" .) | nindent 4 }}
+  {{- if or (include "irmy.annotations" .) .Values.proxy.service.annotations }}
+  annotations:
+    {{- with (include "irmy.annotations" .) }}
+    {{- . | nindent 4 }}
+    {{- end }}
+    {{- with .Values.proxy.service.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+spec:
+  type: {{ .Values.proxy.service.type }}
+  selector:
+    {{- include "irmy.componentSelectorLabels" (dict "component" "proxy" "ctx" .) | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.proxy.service.port }}
+      targetPort: http
+      protocol: TCP
+      {{- if and (eq .Values.proxy.service.type "NodePort") .Values.proxy.service.nodePort }}
+      nodePort: {{ .Values.proxy.service.nodePort }}
+      {{- end }}

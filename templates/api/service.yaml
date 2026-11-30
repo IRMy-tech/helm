@@ -1,0 +1,4 @@
+{{- if .Values.api.enabled }}
+{{- include "irmy.backendService" (dict "component" "api" "ctx" .) }}
+
+{{- end }}

@@ -1,0 +1,10 @@
+# Not part of the packaged chart: helm-unittest suites (`helm unittest irmy/`)
+tests/
+
+# Editor / OS junk
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.bak
+*.tmp

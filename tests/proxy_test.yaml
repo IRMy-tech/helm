@@ -1,0 +1,66 @@
+suite: the proxy Deployment
+templates:
+  - templates/proxy/deployment.yaml
+  - templates/proxy/configmap.yaml
+values:
+  - values/required.yaml
+tests:
+  - it: runs the nginx image pinned in the chart, from global.image.registry
+    template: templates/proxy/deployment.yaml
+    set:
+      global.image.registry: mirror.example.test
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: mirror.example.test/nginx-unprivileged:1.30.8-alpine
+
+  - it: probes its own /healthz, not the UI
+    template: templates/proxy/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value:
+            path: /healthz
+            port: http
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value:
+            path: /healthz
+            port: http
+
+  - it: takes its security context from global, like every pod
+    template: templates/proxy/deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.securityContext
+      - notExists:
+          path: spec.template.spec.containers[0].securityContext
+
+  - it: applies global.podSecurityContext and containerSecurityContext
+    template: templates/proxy/deployment.yaml
+    set:
+      global.podSecurityContext:
+        runAsNonRoot: true
+      global.containerSecurityContext:
+        readOnlyRootFilesystem: true
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+
+  - it: gives nginx a writable /tmp (pid and temp files)
+    template: templates/proxy/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: tmp
+            mountPath: /tmp
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: tmp
+            emptyDir: {}

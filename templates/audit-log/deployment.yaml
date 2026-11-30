@@ -1,0 +1,5 @@
+{{/* audit-log consumes audit.* / security.* over RabbitMQ (rabbitmq + hmac) and
+     serves the read-only audit log API (jwtPublic; redis for token revocation). */}}
+{{- include "irmy.backendDeployment" (dict
+     "component" "audit-log" "vals" .Values.auditLog
+     "secrets" (list "postgresql" "rabbitmq" "redis" "hmac" "jwtPublic") "ctx" .) }}

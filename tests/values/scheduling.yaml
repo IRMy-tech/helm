@@ -1,0 +1,18 @@
+# global scheduling, for scheduling_test.yaml
+global:
+  nodeSelector:
+    role: irmy
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: irmy
+      effect: NoSchedule
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: role
+                operator: In
+                values:
+                  - irmy

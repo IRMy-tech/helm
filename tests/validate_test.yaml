@@ -1,0 +1,220 @@
+suite: required and contradictory values (validate.yaml)
+templates:
+  - templates/validate.yaml
+values:
+  - values/required.yaml
+tests:
+  - it: renders nothing when every required value is set
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # --- access ---------------------------------------------------------------
+
+  - it: needs externalAccess.app.host
+    set:
+      externalAccess.app.host: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "externalAccess.app.host is required — the UI and everything without a host of its own is served there"
+
+  - it: needs no other host
+    set:
+      externalAccess.alerts.host: ""
+      externalAccess.plugins.host: ""
+      externalAccess.api.host: ""
+      externalAccess.mcp.host: ""
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: accepts only http or https
+    set:
+      externalAccess.protocol: ftp
+    asserts:
+      - failedTemplate:
+          errorMessage: "externalAccess.protocol must be http or https, got \"ftp\""
+
+  - it: refuses a host with a scheme or a path
+    set:
+      externalAccess.alerts.host: https://alerts.example.com
+    asserts:
+      - failedTemplate:
+          errorMessage: "externalAccess.alerts.host must be a bare hostname (no scheme, no path), got \"https://alerts.example.com\""
+
+  - it: refuses an MCP host while the MCP server is off
+    set:
+      externalAccess.mcp.host: mcp.example.com
+    asserts:
+      - failedTemplate:
+          errorMessage: "externalAccess.mcp.host is set, but the MCP server is off — enable api.enabled and api.mcp.enabled, or clear the host"
+
+  - it: refuses an API host while api is not deployed
+    set:
+      externalAccess.api.host: api.example.com
+      api.enabled: false
+    asserts:
+      - failedTemplate:
+          errorMessage: "externalAccess.api.host is set, but api.enabled is false — enable api, or clear the host"
+
+  - it: refuses Ingress and Gateway API together
+    set:
+      ingress.enabled: true
+      httpRoute.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "ingress.enabled and httpRoute.enabled are both on — use one of them"
+
+  # --- dependencies -----------------------------------------------------------
+
+  - it: needs postgresql.host
+    set:
+      postgresql.host: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "postgresql.host is required"
+
+  - it: needs rabbitmq.host
+    set:
+      rabbitmq.host: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "rabbitmq.host is required"
+
+  - it: needs redis.host unless the chart runs one
+    set:
+      redis.host: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "redis.host is required — or set redis.deploy=true to have the chart run one"
+
+  - it: does not need redis.host when the chart runs one
+    set:
+      redis.host: ""
+      redis.deploy: true
+      redis.auth.secretName: ""
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: refuses cache credentials for the bundled cache
+    set:
+      redis.deploy: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "redis.auth must stay empty when redis.deploy=true — the bundled cache has no authentication, and credentials sent to it would fail the connection"
+
+  - it: needs no Redis credentials at all
+    set:
+      redis.auth.secretName: ""
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # --- credentials ------------------------------------------------------------
+
+  - it: needs postgresql.auth
+    set:
+      postgresql.auth.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "postgresql.auth.secretName (or postgresql.auth.externalSecret) is required"
+
+  - it: needs rabbitmq.auth
+    set:
+      rabbitmq.auth.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "rabbitmq.auth.secretName (or rabbitmq.auth.externalSecret) is required"
+
+  - it: needs secrets.jwt
+    set:
+      secrets.jwt.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "secrets.jwt.secretName (or secrets.jwt.externalSecret) is required — user-management signs tokens with the private key, every other service verifies them with the public one"
+
+  - it: needs secrets.hmac
+    set:
+      secrets.hmac.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "secrets.hmac.secretName (or secrets.hmac.externalSecret) is required — RabbitMQ messages are HMAC-signed"
+
+  - it: needs secrets.encryption
+    set:
+      secrets.encryption.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "secrets.encryption.secretName (or secrets.encryption.externalSecret) is required — data at rest is encrypted with it"
+
+  - it: takes an ExternalSecret instead of a Secret name
+    set:
+      secrets.hmac.secretName: ""
+      secrets.hmac.externalSecret:
+        enabled: true
+        secretStoreRef:
+          name: vault
+        data:
+          - secretKey: hmacSecret
+            remoteRef:
+              key: irmy/hmac
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: refuses both a Secret name and an ExternalSecret
+    set:
+      secrets.hmac.externalSecret:
+        enabled: true
+        secretStoreRef:
+          name: vault
+        data:
+          - secretKey: hmacSecret
+            remoteRef:
+              key: irmy/hmac
+    asserts:
+      - failedTemplate:
+          errorMessage: "secrets.hmac: set secretName or externalSecret.enabled, not both"
+
+  - it: needs the ExternalSecret's store and data
+    set:
+      secrets.hmac.secretName: ""
+      secrets.hmac.externalSecret.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "secrets.hmac.externalSecret.secretStoreRef is required — the SecretStore the ExternalSecret reads from"
+
+  # --- api / MCP --------------------------------------------------------------
+
+  - it: refuses the MCP write tools while the MCP server is off
+    set:
+      api.mcp.writeEnabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "api.mcp.writeEnabled needs api.mcp.enabled — the write tools are part of the MCP server"
+
+  - it: refuses the destructive MCP tools without the write tools
+    set:
+      api.mcp.enabled: true
+      api.mcp.destructiveEnabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "api.mcp.destructiveEnabled needs api.mcp.writeEnabled"
+
+  # --- scheduling and extras ----------------------------------------------------
+
+  - it: accepts only soft, hard or empty anti-affinity
+    set:
+      global.podAntiAffinity: always
+    asserts:
+      - failedTemplate:
+          errorMessage: "global.podAntiAffinity must be soft, hard or empty, got \"always\""
+
+  - it: needs metricsFrom when network policies would block Prometheus
+    set:
+      networkPolicy.enabled: true
+      serviceMonitor.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "networkPolicy.metricsFrom is required with serviceMonitor.enabled — the default-deny policy would otherwise block Prometheus from every /metrics"

@@ -1,0 +1,67 @@
+{{/*
+  Gateway API HTTPRoutes, when httpRoute.enabled: the same exposures as
+  ingress.yaml, for clusters that route with a Gateway (Cilium, Istio, Envoy
+  Gateway, ...) instead of an Ingress controller:
+    app      app.host        -> proxy              (/: the UI, the backend APIs and
+                                                    every part without a host of its own)
+    alerts   alerts.host     -> alert-listener     (/)
+    plugins  plugins.host    -> plugin-management  (/api/interface only)
+    api      api.host        -> api                (/)
+    mcp      mcp.host        -> api                (/mcp only)
+  A part gets its own HTTPRoute only when it has a host of its own; with its
+  own parentRefs it can sit on another Gateway (e.g. a public one while the UI
+  stays internal).
+
+  The Gateway itself is NOT created here — it is cluster infrastructure, usually
+  shared. A cross-namespace attach also needs its listener to accept routes from
+  this namespace (allowedRoutes.namespaces). Requires the Gateway API CRDs
+  (gateway.networking.k8s.io/v1).
+*/}}
+{{- if .Values.httpRoute.enabled }}
+{{- $parts := include "irmy.parts" . | fromYaml }}
+{{- $list := list (dict "name" "app" "component" "proxy" "host" .Values.externalAccess.app.host "path" "/" "port" .Values.proxy.service.port) }}
+{{- range $name := list "alerts" "plugins" "api" "mcp" }}
+{{- $p := index $parts $name }}
+{{- if $p.own }}
+{{- $list = append $list (dict "name" $name "component" $p.component "host" $p.host "path" $p.path "port" (include "irmy.backendPort" $)) }}
+{{- end }}
+{{- end }}
+{{- range $r := $list }}
+{{- $vals := index $.Values.httpRoute $r.name | default dict }}
+{{- $parentRefs := $vals.parentRefs | default $.Values.httpRoute.parentRefs }}
+{{- $timeouts := $vals.timeouts | default $.Values.httpRoute.timeouts }}
+{{- $annotations := merge (deepCopy ($vals.annotations | default dict)) ($.Values.httpRoute.annotations | default dict) }}
+{{- if not $parentRefs }}
+  {{- fail (printf "httpRoute.parentRefs (or httpRoute.%s.parentRefs) is required: an HTTPRoute must name the Gateway it attaches to" $r.name) }}
+{{- end }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" $r.name "ctx" $) }}
+  namespace: {{ include "irmy.namespace" $ }}
+  labels:
+    {{- include "irmy.componentLabels" (dict "component" $r.component "ctx" $) | nindent 4 }}
+  {{- with $annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  parentRefs:
+    {{- toYaml $parentRefs | nindent 4 }}
+  hostnames:
+    - {{ $r.host | quote }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: {{ $r.path }}
+      {{- with $timeouts }}
+      timeouts:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      backendRefs:
+        - name: {{ include "irmy.componentName" (dict "component" $r.component "ctx" $) }}
+          port: {{ $r.port }}
+{{- end }}
+{{- end }}

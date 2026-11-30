@@ -1,0 +1,85 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" "ui" "ctx" .) }}
+  namespace: {{ include "irmy.namespace" . }}
+  labels:
+    {{- include "irmy.componentLabels" (dict "component" "ui" "ctx" .) | nindent 4 }}
+  {{- with (include "irmy.annotations" .) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with (include "irmy.replicas" (dict "vals" .Values.ui "ctx" .)) }}
+  {{- . | nindent 2 }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "irmy.componentSelectorLabels" (dict "component" "ui" "ctx" .) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "irmy.componentSelectorLabels" (dict "component" "ui" "ctx" .) | nindent 8 }}
+        {{- with .Values.global.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/config: {{ include (print .Template.BasePath "/ui/configmap.yaml") . | sha256sum }}
+        {{- with .Values.global.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "irmy.serviceAccountName" . }}
+      {{- with .Values.global.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: ui
+          image: {{ include "irmy.image" (dict "component" "ui" "ctx" .) }}
+          imagePullPolicy: {{ .Values.global.image.pullPolicy }}
+          {{- with .Values.global.containerSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.ui.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /app/config.yaml
+              subPath: config.yaml
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "irmy.componentName" (dict "component" "ui" "ctx" .) }}
+      {{- with (include "irmy.scheduling" (dict "component" "ui" "ctx" .)) }}
+      {{- . | nindent 6 }}
+      {{- end }}

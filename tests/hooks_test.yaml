@@ -1,0 +1,29 @@
+suite: no Helm hooks — every resource is a normal part of the release
+templates:
+  - templates/shared/configmap.yaml
+  - templates/externalsecret.yaml
+  - templates/serviceaccount.yaml
+  - templates/namespace.yaml
+values:
+  - values/required.yaml
+set:
+  postgresql.auth.secretName: ""
+  postgresql.auth.externalSecret:
+    enabled: true
+    secretStoreRef:
+      name: vault
+    data:
+      - secretKey: username
+        remoteRef:
+          key: irmy/postgresql
+tests:
+  - it: carries no helm.sh/hook annotation
+    asserts:
+      - notExists:
+          path: metadata.annotations["helm.sh/hook"]
+
+  - it: renders one global config, no hook copy
+    template: templates/shared/configmap.yaml
+    asserts:
+      - hasDocuments:
+          count: 1

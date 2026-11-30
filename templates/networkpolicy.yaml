@@ -1,0 +1,171 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $parts := include "irmy.parts" . | fromYaml }}
+{{- $backends := include "irmy.backends" . | fromYaml }}
+{{/*
+  Default-deny ingress for every IRMy pod, then allow exactly:
+    - anything -> proxy              (the edge's pod labels are not portable)
+    - proxy    -> ui
+    - proxy, api -> each backend of irmy.routes
+    - proxy    -> alert-listener, plugin-management, api (the parts it serves)
+    - anything -> a part with a host of its own (its route comes from the edge)
+    - networkPolicy.metricsFrom -> every backend (Prometheus scrapes)
+    - this release's pods -> the bundled cache
+
+  Ingress only: nothing here restricts outbound traffic, so the services keep
+  reaching PostgreSQL, RabbitMQ and whatever third-party APIs plugins call.
+*/}}
+{{- $fromProxy := dict "podSelector" (dict "matchLabels" (include "irmy.componentSelectorLabels" (dict "component" "proxy" "ctx" .) | fromYaml)) }}
+{{- $fromApi := dict "podSelector" (dict "matchLabels" (include "irmy.componentSelectorLabels" (dict "component" "api" "ctx" .) | fromYaml)) }}
+{{- /* component -> the peers allowed in on its http port; "external" = anyone. */}}
+{{- $allow := dict }}
+{{- range include "irmy.routes" . | fromYamlArray }}
+{{- $_ := set $allow .component (list $fromProxy $fromApi) }}
+{{- end }}
+{{- $_ := set $allow "alert-listener" (list $fromProxy) }}
+{{- if .Values.api.enabled }}
+{{- $_ := set $allow "api" (list $fromProxy) }}
+{{- end }}
+{{- range $name := list "alerts" "plugins" "api" "mcp" }}
+{{- $p := index $parts $name }}
+{{- if $p.own }}
+{{- $_ := set $allow $p.component "external" }}
+{{- end }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "irmy.fullname" . }}-default-deny
+  namespace: {{ include "irmy.namespace" . }}
+  labels:
+    {{- include "irmy.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "irmy.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" "proxy" "ctx" .) }}-allow-external
+  namespace: {{ include "irmy.namespace" . }}
+  labels:
+    {{- include "irmy.componentLabels" (dict "component" "proxy" "ctx" .) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "irmy.componentSelectorLabels" (dict "component" "proxy" "ctx" .) | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: 8080
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" "ui" "ctx" .) }}-allow-proxy
+  namespace: {{ include "irmy.namespace" . }}
+  labels:
+    {{- include "irmy.componentLabels" (dict "component" "ui" "ctx" .) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "irmy.componentSelectorLabels" (dict "component" "ui" "ctx" .) | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- toYaml (list $fromProxy) | nindent 8 }}
+      ports:
+        - port: 3000
+          protocol: TCP
+{{- range $component := keys $allow | sortAlpha }}
+{{- $peers := index $allow $component }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" $component "ctx" $) }}-allow-{{ ternary "external" "internal" (eq (toString $peers) "external") }}
+  namespace: {{ include "irmy.namespace" $ }}
+  labels:
+    {{- include "irmy.componentLabels" (dict "component" $component "ctx" $) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "irmy.componentSelectorLabels" (dict "component" $component "ctx" $) | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    {{- if eq (toString $peers) "external" }}
+    {{- /* Reached straight from the edge on a host of its own. */}}
+    - ports:
+    {{- else }}
+    - from:
+        {{- toYaml $peers | nindent 8 }}
+      ports:
+    {{- end }}
+        # Named, not a number: follows each backend's containerPort (APP_PORT).
+        - port: http
+          protocol: TCP
+{{- end }}
+{{- with .Values.networkPolicy.metricsFrom }}
+{{/* /metrics is on each backend's http port; without this the default-deny
+     above would leave the ServiceMonitors scraping nothing. */}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "irmy.fullname" $ }}-allow-metrics
+  namespace: {{ include "irmy.namespace" $ }}
+  labels:
+    {{- include "irmy.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "irmy.selectorLabels" $ | nindent 6 }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values:
+          {{- range $component, $_ := $backends }}
+          - {{ $component }}
+          {{- end }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - port: http
+          protocol: TCP
+{{- end }}
+{{- if .Values.redis.deploy }}
+{{/* The default-deny above selects the bundled cache too, so without this the
+     whole platform loses it the moment policies are turned on. */}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" "redis" "ctx" .) }}-allow-release
+  namespace: {{ include "irmy.namespace" . }}
+  labels:
+    {{- include "irmy.componentLabels" (dict "component" "redis" "ctx" .) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "irmy.componentSelectorLabels" (dict "component" "redis" "ctx" .) | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "irmy.selectorLabels" . | nindent 14 }}
+      ports:
+        - port: 6379
+          protocol: TCP
+{{- end }}
+{{- end }}

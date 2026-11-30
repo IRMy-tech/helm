@@ -1,0 +1,12 @@
+{{/* encryption: plugin_management uses it as crypto_module.MASTER_SECRET to
+     encrypt the credentials plugins are configured with.
+     PLUGINS_URL: where third parties call plugins back, required — plugins and
+     their setup guides build callback URLs from it (+ /api/interface/...): the
+     plugins host, or app.host when the callbacks are served there. The UI's URL
+     comes from the global config (irmyProtocol + irmyHost). */}}
+{{- $parts := include "irmy.parts" . | fromYaml }}
+{{- include "irmy.backendDeployment" (dict
+     "component" "plugin-management" "vals" .Values.pluginManagement
+     "secrets" (list "postgresql" "rabbitmq" "redis" "hmac" "encryption" "jwtPublic")
+     "env" (list (dict "name" "PLUGINS_URL" "value" $parts.plugins.url))
+     "ctx" .) }}

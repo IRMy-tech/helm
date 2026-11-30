@@ -1,0 +1,36 @@
+{{- if .Values.serviceMonitor.enabled }}
+{{- $backends := include "irmy.backends" . | fromYaml }}
+{{- range $component, $valuesKey := $backends }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" $component "ctx" $) }}
+  namespace: {{ include "irmy.namespace" $ }}
+  labels:
+    {{- include "irmy.componentLabels" (dict "component" $component "ctx" $) | nindent 4 }}
+    {{- with $.Values.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "irmy.componentSelectorLabels" (dict "component" $component "ctx" $) | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      scheme: http
+      interval: {{ $.Values.serviceMonitor.interval }}
+      {{- with $.Values.serviceMonitor.scrapeTimeout }}
+      scrapeTimeout: {{ . }}
+      {{- end }}
+      {{- with $.Values.serviceMonitor.relabelings }}
+      relabelings:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.serviceMonitor.metricRelabelings }}
+      metricRelabelings:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- end }}

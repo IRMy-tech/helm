@@ -1,0 +1,47 @@
+{{- if .Values.api.enabled }}
+{{/*
+  api's own config file. Its keys are a contract with the image, so they live
+  here; forwardedAllowIps (depends on the cluster) and the MCP switches come from
+  values.
+  Everything not set here keeps the image's default (token cache, rate limits,
+  timeouts).
+
+  upstreamUrlTemplate: api calls each backend directly, by the Service name this
+  release gives it — {service} is the UI prefixPath name in kebab-case
+  (user_management -> user-management), i.e. the component name.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" "api" "ctx" .) }}
+  namespace: {{ include "irmy.namespace" . }}
+  labels:
+    {{- include "irmy.componentLabels" (dict "component" "api" "ctx" .) | nindent 4 }}
+  {{- with (include "irmy.annotations" .) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
+data:
+  api_config.yaml: |
+    version: 1
+    uiConfigLocation: {{ include "irmy.apiUiConfigLocation" . }}
+    upstreamUrlTemplate: "http://{{ include "irmy.serviceFQDN" (dict "component" "{service}" "ctx" .) }}:{{ include "irmy.backendPort" . }}"
+    {{- with .Values.api.forwardedAllowIps }}
+    forwardedAllowIps: {{ . | quote }}
+    {{- end }}
+    {{- /* Only when enabled: api images before 0.3.0 refuse unknown keys. */}}
+    {{- if .Values.api.mcp.enabled }}
+    mcpEnabled: true
+    {{- with .Values.api.mcp.allowedOrigins }}
+    mcpAllowedOrigins: {{ . | quote }}
+    {{- end }}
+    {{- /* Only when enabled: api images before 0.5.0 refuse these keys. */}}
+    {{- if .Values.api.mcp.writeEnabled }}
+    mcpWriteEnabled: true
+    {{- end }}
+    {{- if .Values.api.mcp.destructiveEnabled }}
+    mcpDestructiveEnabled: true
+    {{- end }}
+    {{- end }}
+
+{{- end }}

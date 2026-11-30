@@ -1,0 +1,540 @@
+# =============================================================================
+# IRMy — Helm chart values
+#
+# Required: externalAccess.app.host, postgresql.host + auth, rabbitmq.host +
+# auth, redis.host (or redis.deploy: true), secrets.jwt / hmac / encryption.
+#
+# Image versions are part of the chart; only the registry is a setting.
+# =============================================================================
+
+global:
+  namespace: "irmy"
+  # -- true: the chart creates the Namespace, and `helm uninstall` deletes it
+  # with everything in it. Pods read Secrets only from their own namespace,
+  # so with existing Secrets (secretName) the namespace — with the Secrets in
+  # it — must exist before the install: set false, and install with
+  # `-n <namespace> --create-namespace` or into the existing namespace.
+  # With externalSecret the chart creates the Secrets itself, and their
+  # source can be any store, Secrets in another namespace included (ESO's
+  # Kubernetes provider). Helm keeps its release record in the `-n`
+  # namespace, which must exist when the install starts: with true, install
+  # with a `-n` other than this one.
+  createNamespace: true
+  clusterDomain: "cluster.local"
+
+  image:
+    # -- Where every image of the chart is pulled from: the IRMy services and the
+    # proxy (nginx) and cache (Valkey) images, mirrored there. Point it at your
+    # own mirror to install without access to ghcr.io.
+    registry: "ghcr.io/irmy-tech"
+    pullPolicy: IfNotPresent
+  imagePullSecrets: []
+
+  # -- Default for every service; each one can override it with its logLevel
+  logLevel: "INFO"
+
+  labels: {}
+  annotations: {}
+  podLabels: {}
+  podAnnotations: {}
+
+  # -- Empty on purpose: hardening that works on one distribution breaks on
+  # another. Applied to every pod.
+  podSecurityContext: {}
+  containerSecurityContext: {}
+
+  # -- Spread each component's replicas over nodes (kubernetes.io/hostname):
+  # "soft" = preferred, "hard" = required (needs as many nodes as replicas),
+  # "" = off. Ignored when affinity below sets podAntiAffinity itself.
+  podAntiAffinity: "soft"
+  affinity: {}
+  tolerations: []
+  nodeSelector: {}
+
+serviceAccount:
+  create: true
+  name: "irmy"
+  # -- For cloud identity bindings (GKE Workload Identity, AWS IRSA, ...)
+  annotations: {}
+
+# =============================================================================
+# How users and third parties reach the platform
+#
+# Everything is served from app.host by default, each part under its own path:
+#   /                    the UI and the backend APIs it calls
+#   /alert_listener/     webhooks           https://<app>/alert_listener/alerts/<id>
+#   /api/interface/      plugin callbacks   https://<app>/api/interface/<plugin>/...
+#   /public-api/         API for service accounts (CI, scripts, Terraform)
+#   /public-api/mcp      MCP server
+#
+# Give a part its own host to expose it apart, e.g. on a public Gateway while
+# the UI stays internal: it then gets its own Ingress / HTTPRoute and is no
+# longer served on app.host. enabled: false = not exposed at all.
+# =============================================================================
+externalAccess:
+  # -- http or https
+  protocol: "https"
+  app:
+    # -- Required. Example: irmy.example.com
+    host: ""
+  alerts:
+    enabled: true
+    # -- Optional. Example: alerts.example.com
+    host: ""
+  # -- Third-party callbacks (OAuth redirects, webhooks) to plugins. They answer
+  # with what the plugin returns, so on app.host they are served sandboxed
+  # (Content-Security-Policy: sandbox): a plugin page cannot run scripts there.
+  plugins:
+    enabled: true
+    # -- Optional. Example: plugins.example.com
+    host: ""
+  # -- Needs api.enabled
+  api:
+    enabled: true
+    # -- Optional. Example: api.example.com
+    host: ""
+  # -- Needs api.enabled and api.mcp.enabled
+  mcp:
+    enabled: true
+    # -- Optional. Example: mcp.example.com
+    host: ""
+
+# =============================================================================
+# External dependencies
+#
+# Credentials: each block under `auth` (and under `secrets` below) takes ONE of
+#   secretName      an existing Secret, and which of its keys holds what
+#   externalSecret  the chart creates an ExternalSecret (External Secrets
+#                   Operator, external-secrets.io/v1) from your SecretStore.
+#                   `data` is passed as is; its secretKey values must be the
+#                   key names above (userKey, passwordKey, ...). For example:
+#     externalSecret:
+#       enabled: true
+#       secretStoreRef:
+#         name: vault
+#         kind: ClusterSecretStore
+#       data:
+#         - secretKey: username
+#           remoteRef:
+#             key: irmy/postgresql
+#             property: username
+#         - secretKey: password
+#           remoteRef:
+#             key: irmy/postgresql
+#             property: password
+# =============================================================================
+postgresql:
+  host: ""
+  port: 5432
+  database: "irmy"
+  schema: "public"
+  # -- Required
+  auth:
+    secretName: ""
+    userKey: "username"
+    passwordKey: "password"
+    externalSecret:
+      enabled: false
+      secretStoreRef: {}
+      refreshInterval: "1h"
+      data: []
+
+rabbitmq:
+  host: ""
+  port: 5672
+  vhost: "/"
+  exchangeName: "irmy"
+  # -- Required
+  auth:
+    secretName: ""
+    userKey: "username"
+    passwordKey: "password"
+    externalSecret:
+      enabled: false
+      secretStoreRef: {}
+      refreshInterval: "1h"
+      data: []
+
+# -- Cache: any Redis 6.2+ or Valkey, or `deploy: true` to have the chart run
+# one: a single-node Valkey (BSD-licensed, Redis-compatible) in this release,
+# without authentication.
+redis:
+  deploy: false
+  # -- Ignored when deploy is true
+  host: ""
+  port: 6379
+  # -- No secret = no authentication (the default, and the only option with
+  # deploy). A secret with only passwordKey = password; with userKey too = ACL
+  # user and password.
+  auth:
+    secretName: ""
+    userKey: ""
+    passwordKey: "password"
+    externalSecret:
+      enabled: false
+      secretStoreRef: {}
+      refreshInterval: "1h"
+      data: []
+  # -- Only with deploy: true
+  persistence:
+    enabled: true
+    size: "10Gi"
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+# =============================================================================
+# Platform secrets, all required — secretName or externalSecret, as above
+# =============================================================================
+secrets:
+  # -- RS256 keypair: user-management signs tokens, every other service verifies
+  jwt:
+    secretName: ""
+    privateKeyKey: "jwtPrivateKey"
+    publicKeyKey: "jwtPublicKey"
+    externalSecret:
+      enabled: false
+      secretStoreRef: {}
+      refreshInterval: "1h"
+      data: []
+  # -- Signs RabbitMQ messages
+  hmac:
+    secretName: ""
+    key: "hmacSecret"
+    externalSecret:
+      enabled: false
+      secretStoreRef: {}
+      refreshInterval: "1h"
+      data: []
+  # -- Encrypts data at rest in PostgreSQL
+  encryption:
+    secretName: ""
+    key: "encryptionKey"
+    externalSecret:
+      enabled: false
+      secretStoreRef: {}
+      refreshInterval: "1h"
+      data: []
+
+# =============================================================================
+# Data retention
+# =============================================================================
+# -- Off by default: nothing is deleted until you turn it on
+garbageCollection:
+  enabled: false
+  # -- 5-field cron, UTC
+  schedule: "0 3 * * *"
+  # -- Rows deleted per statement (100..50000)
+  batchSize: 5000
+  # -- Time budget of one run (1..25)
+  maxDurationMinutes: 20
+  # -- Months of each kind of data to keep; a kind left out is never deleted.
+  # For example:
+  #   retentionMonths:
+  #     alerts: 12
+  #     incidents: 24
+  #     auditLog: 36
+  #     onCall: 12
+  retentionMonths: {}
+
+# =============================================================================
+# Database migrations: the migrator runs as the init container of every
+# backend that uses the database, before the service starts
+# =============================================================================
+dbMigrator:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+# =============================================================================
+# Services — the same keys for each:
+#   replicas   with autoscaling: its minReplicas
+#   logLevel   empty = global.logLevel
+#   resources
+# =============================================================================
+backend:
+  # -- The port every backend listens on (above 1024: no privileges needed)
+  port: 8080
+
+userManagement:
+  replicas: 1
+  logLevel: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+applicationManagement:
+  replicas: 1
+  logLevel: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+connectionManagement:
+  replicas: 1
+  logLevel: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+incidentManagement:
+  replicas: 1
+  logLevel: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+analytics:
+  replicas: 1
+  logLevel: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+auditLog:
+  replicas: 1
+  logLevel: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+scheduler:
+  replicas: 1
+  logLevel: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+pluginManagement:
+  replicas: 1
+  logLevel: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+alertListener:
+  replicas: 1
+  logLevel: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+# -- The API for service accounts (CI, scripts, Terraform) and the optional
+# MCP server. false = not deployed; externalAccess.api / mcp are then skipped.
+api:
+  enabled: true
+  replicas: 1
+  logLevel: ""
+  # -- Addresses of the Ingress controller / Gateway in front of api, whose
+  # X-Forwarded-For it trusts (comma-separated IPs or CIDRs). Empty = none.
+  forwardedAllowIps: ""
+  mcp:
+    enabled: false
+    # -- Comma-separated browser origins allowed to call MCP; empty = none
+    allowedOrigins: ""
+    # -- Tools that create and change data
+    writeEnabled: false
+    # -- Tools that delete or overwrite data; needs writeEnabled
+    destructiveEnabled: false
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+ui:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+# -- The internal nginx in front of everything served on externalAccess.app.host
+proxy:
+  replicas: 1
+  resolver: "kube-dns.kube-system.svc.cluster.local"
+  clientMaxBodySize: "10m"
+  service:
+    # -- ClusterIP behind an Ingress / HTTPRoute. Without them, LoadBalancer or
+    # NodePort is the way in.
+    type: ClusterIP
+    port: 80
+    nodePort: null
+    annotations: {}
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+# =============================================================================
+# Exposure: Ingress or Gateway API, one of them (or neither: proxy.service).
+# What is exposed, and on which host, is decided in externalAccess; these are
+# the controller's settings. The app entry is used for app.host; the others
+# only for a part given a host of its own.
+# =============================================================================
+ingress:
+  enabled: false
+  # -- Default for every Ingress; each entry may set its own
+  className: ""
+  # -- Added to every Ingress
+  annotations: {}
+  # -- Each entry: className (empty = the one above), annotations (added to
+  # the ones above), tls. For example:
+  #   app:
+  #     tls:
+  #       - secretName: irmy-tls
+  #         hosts:
+  #           - irmy.example.com
+  app:
+    className: ""
+    annotations: {}
+    tls: []
+  alerts:
+    className: ""
+    annotations: {}
+    tls: []
+  plugins:
+    className: ""
+    annotations: {}
+    tls: []
+  api:
+    className: ""
+    annotations: {}
+    tls: []
+  mcp:
+    className: ""
+    annotations: {}
+    tls: []
+
+httpRoute:
+  enabled: false
+  # -- The Gateway every HTTPRoute attaches to; each entry may set its own.
+  # Required when enabled. For example:
+  #   parentRefs:
+  #     - name: my-gateway
+  #       namespace: gateway
+  #       sectionName: https
+  parentRefs: []
+  # -- Added to every HTTPRoute
+  annotations: {}
+  # -- HTTPRouteRule timeouts (Gateway API): request / backendRequest.
+  # Empty = the Gateway's own default. For example:
+  #   timeouts:
+  #     request: 30s
+  #     backendRequest: 30s
+  timeouts: {}
+  # -- Each entry: parentRefs / timeouts (empty = the ones above),
+  # annotations (added to the ones above)
+  app:
+    parentRefs: []
+    annotations: {}
+    timeouts: {}
+  alerts:
+    parentRefs: []
+    annotations: {}
+    timeouts: {}
+  plugins:
+    parentRefs: []
+    annotations: {}
+    timeouts: {}
+  api:
+    parentRefs: []
+    annotations: {}
+    timeouts: {}
+  mcp:
+    parentRefs: []
+    annotations: {}
+    timeouts: {}
+
+# =============================================================================
+# Optional extras
+# =============================================================================
+networkPolicy:
+  enabled: false
+  # -- Where Prometheus scrapes from (NetworkPolicyPeer list). Required with
+  # serviceMonitor.enabled. For example:
+  #   metricsFrom:
+  #     - namespaceSelector:
+  #         matchLabels:
+  #           kubernetes.io/metadata.name: monitoring
+  metricsFrom: []
+
+# -- PodDisruptionBudget: limits how many pods of one component voluntary
+# disruptions (kubectl drain, node upgrades, cluster autoscaler) may evict at
+# once. Not created for a component with one replica: a PDB there would
+# either block the drain forever or protect nothing. Crashes and node
+# failures are not voluntary and are not covered.
+podDisruptionBudget:
+  enabled: false
+  # -- Pods of one component that may be evicted at the same time
+  maxUnavailable: 1
+
+autoscaling:
+  # -- Needs metrics-server. minReplicas = each component's replicas.
+  enabled: false
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 80
+  # -- Empty = scale on CPU only
+  targetMemoryUtilizationPercentage: ""
+
+# -- Prometheus Operator ServiceMonitor per backend (/metrics on its port)
+serviceMonitor:
+  enabled: false
+  labels: {}
+  interval: 30s
+  scrapeTimeout: ""
+  relabelings: []
+  metricRelabelings: []

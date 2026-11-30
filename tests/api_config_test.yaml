@@ -1,0 +1,44 @@
+suite: api_config.yaml (MCP switches)
+templates:
+  - templates/api/configmap.yaml
+values:
+  - values/required.yaml
+tests:
+  - it: leaves every MCP key out while MCP is off
+    asserts:
+      - notMatchRegex:
+          path: data["api_config.yaml"]
+          pattern: mcp
+
+  - it: renders a read-only MCP server by default
+    set:
+      api.mcp.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["api_config.yaml"]
+          pattern: "\\nmcpEnabled: true\\n?"
+      - notMatchRegex:
+          path: data["api_config.yaml"]
+          pattern: "mcpWriteEnabled|mcpDestructiveEnabled"
+
+  - it: renders the write tools switch
+    set:
+      api.mcp.enabled: true
+      api.mcp.writeEnabled: true
+    asserts:
+      - matchRegex:
+          path: data["api_config.yaml"]
+          pattern: "\\nmcpWriteEnabled: true\\n?"
+      - notMatchRegex:
+          path: data["api_config.yaml"]
+          pattern: mcpDestructiveEnabled
+
+  - it: renders the destructive tools switch
+    set:
+      api.mcp.enabled: true
+      api.mcp.writeEnabled: true
+      api.mcp.destructiveEnabled: true
+    asserts:
+      - matchRegex:
+          path: data["api_config.yaml"]
+          pattern: "\\nmcpWriteEnabled: true\\nmcpDestructiveEnabled: true\\n?"

@@ -1,0 +1,17 @@
+{{/*
+  Off by default: `helm install -n <ns> --create-namespace` is the normal way in,
+  and a chart-owned Namespace object collides with a namespace the customer
+  already manages (or that Helm itself created).
+*/}}
+{{- if .Values.global.createNamespace }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "irmy.namespace" . }}
+  labels:
+    {{- include "irmy.labels" . | nindent 4 }}
+  {{- with (include "irmy.annotations" .) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
+{{- end }}

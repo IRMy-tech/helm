@@ -1,0 +1,115 @@
+suite: the database migrator runs as the init container of every backend with a database
+templates:
+  - templates/user-management/deployment.yaml
+  - templates/application-management/deployment.yaml
+  - templates/connection-management/deployment.yaml
+  - templates/incident-management/deployment.yaml
+  - templates/plugin-management/deployment.yaml
+  - templates/alert-listener/deployment.yaml
+  - templates/analytics/deployment.yaml
+  - templates/audit-log/deployment.yaml
+  - templates/scheduler/deployment.yaml
+  - templates/api/deployment.yaml
+  - templates/ui/deployment.yaml
+  - templates/proxy/deployment.yaml
+  # Included by the Deployments for their checksum/config annotation:
+  - templates/shared/configmap.yaml
+  - templates/api/configmap.yaml
+  - templates/ui/configmap.yaml
+  - templates/proxy/configmap.yaml
+values:
+  - values/required.yaml
+chart:
+  version: 1.2.3
+  appVersion: 4.5.6
+tests:
+  - it: runs the migrator image pinned in the chart before each backend that uses the database
+    templates:
+      - templates/user-management/deployment.yaml
+      - templates/application-management/deployment.yaml
+      - templates/connection-management/deployment.yaml
+      - templates/incident-management/deployment.yaml
+      - templates/plugin-management/deployment.yaml
+      - templates/alert-listener/deployment.yaml
+      - templates/analytics/deployment.yaml
+      - templates/audit-log/deployment.yaml
+      - templates/scheduler/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+      matchMany: true
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.initContainers
+          count: 1
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: db-migrator
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].image
+          pattern: "^ghcr\\.io/irmy-tech/migrator:\\d+\\.\\d+\\.\\d+$"
+
+  - it: gives it the pod's config and secrets, the versions, and its own resources
+    template: templates/application-management/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      dbMigrator.resources:
+        requests:
+          cpu: 10m
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].volumeMounts
+          value:
+            - name: config
+              mountPath: /etc/irmy/global_config.yaml
+              subPath: global_config.yaml
+              readOnly: true
+            - name: secrets
+              mountPath: /etc/irmy/secrets
+              readOnly: true
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: PLATFORM_VERSION
+            value: "4.5.6"
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: CHART_VERSION
+            value: "1.2.3"
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: CONFIG_LOCATION
+            value: /etc/irmy/global_config.yaml
+      - equal:
+          path: spec.template.spec.initContainers[0].resources.requests.cpu
+          value: 10m
+
+  - it: applies global.containerSecurityContext to it
+    template: templates/scheduler/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      global.containerSecurityContext:
+        runAsNonRoot: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext.runAsNonRoot
+          value: true
+
+  - it: does not run before api, the UI or the proxy (no database)
+    templates:
+      - templates/api/deployment.yaml
+      - templates/ui/deployment.yaml
+      - templates/proxy/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+      matchMany: true
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers

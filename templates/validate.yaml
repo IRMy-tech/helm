@@ -1,0 +1,48 @@
+{{/*
+  Render-time checks. Produces no resources — fails fast with a clear message
+  instead of leaving pods to CrashLoop on missing or contradictory values.
+*/}}
+{{- $v := .Values }}
+{{- $ea := $v.externalAccess }}
+
+{{- /* Access */}}
+{{- if not (has $ea.protocol (list "http" "https")) }}{{ fail (printf "externalAccess.protocol must be http or https, got %q" (toString $ea.protocol)) }}{{ end }}
+{{- if not $ea.app.host }}{{ fail "externalAccess.app.host is required — the UI and everything without a host of its own is served there" }}{{ end }}
+{{- range $name := list "app" "alerts" "plugins" "api" "mcp" }}
+{{- $h := (index $ea $name).host | default "" }}
+{{- if or (contains "://" $h) (contains "/" $h) }}{{ fail (printf "externalAccess.%s.host must be a bare hostname (no scheme, no path), got %q" $name $h) }}{{ end }}
+{{- end }}
+{{- if and $ea.mcp.host $ea.mcp.enabled (not (and $v.api.enabled $v.api.mcp.enabled)) }}{{ fail "externalAccess.mcp.host is set, but the MCP server is off — enable api.enabled and api.mcp.enabled, or clear the host" }}{{ end }}
+{{- if and $ea.api.host $ea.api.enabled (not $v.api.enabled) }}{{ fail "externalAccess.api.host is set, but api.enabled is false — enable api, or clear the host" }}{{ end }}
+{{- if and $v.ingress.enabled $v.httpRoute.enabled }}{{ fail "ingress.enabled and httpRoute.enabled are both on — use one of them" }}{{ end }}
+
+{{- /* Dependencies */}}
+{{- if not $v.postgresql.host }}{{ fail "postgresql.host is required" }}{{ end }}
+{{- if not $v.rabbitmq.host }}{{ fail "rabbitmq.host is required" }}{{ end }}
+{{- if and (not $v.redis.deploy) (not $v.redis.host) }}{{ fail "redis.host is required — or set redis.deploy=true to have the chart run one" }}{{ end }}
+{{- if and $v.redis.deploy (include "irmy.secretName" (dict "name" "redis" "ctx" .)) }}{{ fail "redis.auth must stay empty when redis.deploy=true — the bundled cache has no authentication, and credentials sent to it would fail the connection" }}{{ end }}
+
+{{- /* Credentials: one source each — an existing Secret or an ExternalSecret */}}
+{{- $required := dict
+      "postgresql" ""
+      "rabbitmq" ""
+      "jwt" " — user-management signs tokens with the private key, every other service verifies them with the public one"
+      "hmac" " — RabbitMQ messages are HMAC-signed"
+      "encryption" " — data at rest is encrypted with it" }}
+{{- range $name := include "irmy.secretSourceNames" . | fromYamlArray }}
+{{- $b := include "irmy.secretValues" (dict "name" $name "ctx" $) | fromYaml }}
+{{- $key := include "irmy.secretValuesKey" (dict "name" $name) }}
+{{- $es := and $b.externalSecret $b.externalSecret.enabled }}
+{{- if and $es $b.secretName }}{{ fail (printf "%s: set secretName or externalSecret.enabled, not both" $key) }}{{ end }}
+{{- if and $es (not $b.externalSecret.secretStoreRef) }}{{ fail (printf "%s.externalSecret.secretStoreRef is required — the SecretStore the ExternalSecret reads from" $key) }}{{ end }}
+{{- if and $es (not $b.externalSecret.data) }}{{ fail (printf "%s.externalSecret.data is required — which remote values go into which keys" $key) }}{{ end }}
+{{- if and (hasKey $required $name) (not (or $es $b.secretName)) }}{{ fail (printf "%s.secretName (or %s.externalSecret) is required%s" $key $key (index $required $name)) }}{{ end }}
+{{- end }}
+
+{{- /* api / MCP */}}
+{{- if and $v.api.mcp.writeEnabled (not $v.api.mcp.enabled) }}{{ fail "api.mcp.writeEnabled needs api.mcp.enabled — the write tools are part of the MCP server" }}{{ end }}
+{{- if and $v.api.mcp.destructiveEnabled (not $v.api.mcp.writeEnabled) }}{{ fail "api.mcp.destructiveEnabled needs api.mcp.writeEnabled" }}{{ end }}
+
+{{- /* Scheduling and extras */}}
+{{- if not (has ($v.global.podAntiAffinity | default "") (list "soft" "hard" "")) }}{{ fail (printf "global.podAntiAffinity must be soft, hard or empty, got %q" (toString $v.global.podAntiAffinity)) }}{{ end }}
+{{- if and $v.networkPolicy.enabled $v.serviceMonitor.enabled (not $v.networkPolicy.metricsFrom) }}{{ fail "networkPolicy.metricsFrom is required with serviceMonitor.enabled — the default-deny policy would otherwise block Prometheus from every /metrics" }}{{ end }}

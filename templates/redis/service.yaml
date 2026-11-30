@@ -1,0 +1,45 @@
+{{- if .Values.redis.deploy }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" "redis" "ctx" .) }}
+  namespace: {{ include "irmy.namespace" . }}
+  labels:
+    {{- include "irmy.componentLabels" (dict "component" "redis" "ctx" .) | nindent 4 }}
+  {{- with (include "irmy.annotations" .) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "irmy.componentSelectorLabels" (dict "component" "redis" "ctx" .) | nindent 4 }}
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+      protocol: TCP
+---
+{{/* Headless: the StatefulSet's serviceName, which gives the pod its stable DNS
+     name. The services use the normal Service above. */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" "redis-headless" "ctx" .) }}
+  namespace: {{ include "irmy.namespace" . }}
+  labels:
+    {{- include "irmy.componentLabels" (dict "component" "redis" "ctx" .) | nindent 4 }}
+  {{- with (include "irmy.annotations" .) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "irmy.componentSelectorLabels" (dict "component" "redis" "ctx" .) | nindent 4 }}
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+      protocol: TCP
+{{- end }}

@@ -1,0 +1,35 @@
+{{- if .Values.autoscaling.enabled }}
+{{- range $component, $valuesKey := include "irmy.scalableComponents" . | fromYaml }}
+{{- $vals := index $.Values $valuesKey }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" $component "ctx" $) }}
+  namespace: {{ include "irmy.namespace" $ }}
+  labels:
+    {{- include "irmy.componentLabels" (dict "component" $component "ctx" $) | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "irmy.componentName" (dict "component" $component "ctx" $) }}
+  minReplicas: {{ $vals.replicas }}
+  maxReplicas: {{ $.Values.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $.Values.autoscaling.targetCPUUtilizationPercentage }}
+    {{- with $.Values.autoscaling.targetMemoryUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ . }}
+    {{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,36 @@
+{{/*
+  The UI's runtime config.yaml. prefixPath is irmy.routes — the proxy's
+  locations — so the two cannot drift; api reads the same list to know which
+  backends exist.
+
+  alertsHost / pluginsHost: the hosts the webhooks and plugin callbacks are
+  reached on (app.host when they have none of their own); alertsUrl /
+  pluginsUrl: their full base URLs, paths included. The UI only shows them for
+  copying, it never calls them.
+*/}}
+{{- $parts := include "irmy.parts" . | fromYaml }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" "ui" "ctx" .) }}
+  namespace: {{ include "irmy.namespace" . }}
+  labels:
+    {{- include "irmy.componentLabels" (dict "component" "ui" "ctx" .) | nindent 4 }}
+  {{- with (include "irmy.annotations" .) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
+data:
+  config.yaml: |
+    externalAccess:
+      protocol: {{ .Values.externalAccess.protocol | quote }}
+      appHost: {{ .Values.externalAccess.app.host | quote }}
+      alertsHost: {{ $parts.alerts.host | quote }}
+      pluginsHost: {{ $parts.plugins.host | quote }}
+      alertsUrl: {{ $parts.alerts.url | quote }}
+      pluginsUrl: {{ $parts.plugins.url | quote }}
+    prefixPath:
+    {{- range include "irmy.routes" . | fromYamlArray }}
+      - name: {{ .name }}
+        value: {{ printf "/%s" .name | quote }}
+    {{- end }}

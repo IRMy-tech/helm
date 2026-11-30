@@ -1,0 +1,48 @@
+{{/*
+  global_config.yaml — read by every backend and by the migrator (their init
+  container). Keys must match irmy-common Config (_config.py) and its .NET
+  counterpart. Secrets are deliberately absent: they arrive as files, see
+  _helpers.tpl.
+*/}}
+{{- define "irmy.globalConfig" -}}
+version: 1
+irmyHost: {{ .Values.externalAccess.app.host | quote }}
+irmyProtocol: {{ .Values.externalAccess.protocol | quote }}
+postgreSQLHost: {{ .Values.postgresql.host | quote }}
+postgreSQLPort: {{ .Values.postgresql.port }}
+postgreSQLDatabaseName: {{ .Values.postgresql.database | quote }}
+postgreSQLSchemaName: {{ .Values.postgresql.schema | quote }}
+rabbitmqHost: {{ .Values.rabbitmq.host | quote }}
+rabbitmqPort: {{ .Values.rabbitmq.port }}
+rabbitmqVHost: {{ .Values.rabbitmq.vhost | quote }}
+rabbitmqExchangeName: {{ required "rabbitmq.exchangeName is required" .Values.rabbitmq.exchangeName | quote }}
+{{- /* With redis.deploy the Service is part of this release, so the chart knows
+     its address and redis.host/port are ignored — see irmy.redisHost. */}}
+redisHost: {{ include "irmy.redisHost" . | quote }}
+redisPort: {{ include "irmy.redisPort" . }}
+{{- with .Values.garbageCollection }}
+garbageCollection:
+  enabled: {{ .enabled }}
+  schedule: {{ .schedule | quote }}
+  batchSize: {{ .batchSize }}
+  maxDurationMinutes: {{ .maxDurationMinutes }}
+  {{- with .retentionMonths }}
+  retentionMonths:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" "config" "ctx" .) }}
+  namespace: {{ include "irmy.namespace" . }}
+  labels:
+    {{- include "irmy.labels" . | nindent 4 }}
+  {{- with (include "irmy.annotations" .) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
+data:
+  global_config.yaml: |
+    {{- include "irmy.globalConfig" . | nindent 4 }}

@@ -1,0 +1,117 @@
+{{/*
+  Optional single-node cache, off by default (redis.deploy). It runs Valkey
+  (BSD-3-Clause, the Linux Foundation fork of Redis 7.2): the services speak to it
+  exactly as to Redis. Everything in the chart still calls it "redis".
+
+  It exists so that each release gets its own cache: several environments
+  (dev/qa/stable) pointed at one shared Redis collide on keys, because the
+  services namespace their keys by nothing but their own names. Running it
+  inside the release makes the cache as isolated as the namespace is.
+
+  Single node, so no cluster, no sentinel, no Erlang-cookie equivalent — and no
+  authentication, so secrets.redis must stay empty with it; validate.yaml
+  enforces that.
+
+  A StatefulSet rather than a Deployment even without persistence: the stable
+  name and the ordered, one-at-a-time rollout are what keep a second Redis from
+  briefly serving the same key space during an upgrade.
+*/}}
+{{- if .Values.redis.deploy }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" "redis" "ctx" .) }}
+  namespace: {{ include "irmy.namespace" . }}
+  labels:
+    {{- include "irmy.componentLabels" (dict "component" "redis" "ctx" .) | nindent 4 }}
+  {{- with (include "irmy.annotations" .) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
+spec:
+  serviceName: {{ include "irmy.componentName" (dict "component" "redis-headless" "ctx" .) }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "irmy.componentSelectorLabels" (dict "component" "redis" "ctx" .) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "irmy.componentSelectorLabels" (dict "component" "redis" "ctx" .) | nindent 8 }}
+        {{- with .Values.global.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.global.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "irmy.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.global.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: redis
+          image: {{ include "irmy.image" (dict "component" "redis" "ctx" .) }}
+          imagePullPolicy: {{ .Values.global.image.pullPolicy }}
+          {{- with .Values.global.containerSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{/* appendonly follows persistence: an AOF on an emptyDir only costs
+               fsyncs for a file that dies with the pod. */}}
+          args:
+            - --appendonly
+            - {{ ternary "yes" "no" .Values.redis.persistence.enabled | quote }}
+          ports:
+            - name: redis
+              containerPort: 6379
+              protocol: TCP
+          readinessProbe:
+            exec:
+              command:
+                - valkey-cli
+                - ping
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command:
+                - valkey-cli
+                - ping
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.redis.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      {{- with (include "irmy.scheduling" (dict "component" "redis" "ctx" .)) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      {{- if not .Values.redis.persistence.enabled }}
+      volumes:
+        - name: data
+          emptyDir: {}
+      {{- end }}
+  {{- if .Values.redis.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        {{- with .Values.redis.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.redis.persistence.size }}
+  {{- end }}
+{{- end }}

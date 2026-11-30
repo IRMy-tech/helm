@@ -1,0 +1,26 @@
+{{/*
+  One PDB per component with more than one replica: voluntary evictions (drain,
+  node upgrades, cluster autoscaler) take at most maxUnavailable of its pods at
+  a time. A single-replica component gets none — it would block the drain for
+  good or protect nothing.
+*/}}
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- range $component, $valuesKey := include "irmy.scalableComponents" . | fromYaml }}
+{{- $vals := index $.Values $valuesKey }}
+{{- if gt (int $vals.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" $component "ctx" $) }}
+  namespace: {{ include "irmy.namespace" $ }}
+  labels:
+    {{- include "irmy.componentLabels" (dict "component" $component "ctx" $) | nindent 4 }}
+spec:
+  maxUnavailable: {{ $.Values.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "irmy.componentSelectorLabels" (dict "component" $component "ctx" $) | nindent 6 }}
+{{- end }}
+{{- end }}
+{{- end }}

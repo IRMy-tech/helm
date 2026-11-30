@@ -1,0 +1,165 @@
+suite: every backend Deployment
+templates:
+  - templates/user-management/deployment.yaml
+  - templates/application-management/deployment.yaml
+  - templates/connection-management/deployment.yaml
+  - templates/incident-management/deployment.yaml
+  - templates/plugin-management/deployment.yaml
+  - templates/alert-listener/deployment.yaml
+  - templates/analytics/deployment.yaml
+  - templates/audit-log/deployment.yaml
+  - templates/scheduler/deployment.yaml
+  - templates/api/deployment.yaml
+  # Included by the Deployments for their checksum/config annotation:
+  - templates/shared/configmap.yaml
+  - templates/api/configmap.yaml
+  - templates/ui/configmap.yaml
+values:
+  - values/required.yaml
+chart:
+  version: 1.2.3
+  appVersion: 4.5.6
+tests:
+  - it: reports the chart's appVersion as PLATFORM_VERSION and its version as CHART_VERSION
+    documentSelector:
+      path: kind
+      value: Deployment
+      matchMany: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PLATFORM_VERSION
+            value: "4.5.6"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CHART_VERSION
+            value: "1.2.3"
+
+  - it: probes /health for readiness and liveness
+    documentSelector:
+      path: kind
+      value: Deployment
+      matchMany: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value:
+            path: /health
+            port: http
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value:
+            path: /health
+            port: http
+
+  - it: listens on backend.port and passes it as APP_PORT
+    documentSelector:
+      path: kind
+      value: Deployment
+      matchMany: true
+    set:
+      backend.port: 8080
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports[0].containerPort
+          value: 8080
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: APP_PORT
+            value: "8080"
+
+  - it: points every service at the shared config and secrets locations
+    documentSelector:
+      path: kind
+      value: Deployment
+      matchMany: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SECRETS_LOCATION
+            value: /etc/irmy/secrets
+      - contains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: CONFIG_LOCATION
+
+  - it: pulls the image pinned in the chart from global.image.registry
+    documentSelector:
+      path: kind
+      value: Deployment
+      matchMany: true
+    set:
+      global.image.registry: mirror.example.test/irmy/
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: "^mirror\\.example\\.test/irmy/[a-z_-]+:\\d+\\.\\d+\\.\\d+$"
+
+  - it: leaves replicas to the HPA when autoscaling is on
+    documentSelector:
+      path: kind
+      value: Deployment
+      matchMany: true
+    set:
+      autoscaling.enabled: true
+    asserts:
+      - notExists:
+          path: spec.replicas
+
+  - it: tells plugin-management where third parties call plugins back — app.host by default
+    template: templates/plugin-management/deployment.yaml
+    set:
+      externalAccess.protocol: http
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PLUGINS_URL
+            value: http://irmy.example.com
+
+  - it: tells plugin-management the plugins host when it has one
+    template: templates/plugin-management/deployment.yaml
+    set:
+      externalAccess.protocol: http
+      externalAccess.plugins.host: plugins.example.test
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PLUGINS_URL
+            value: http://plugins.example.test
+
+  - it: does not deploy api when api.enabled is false
+    template: templates/api/deployment.yaml
+    set:
+      api.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: sets PLUGINS_URL on plugin-management only
+    templates:
+      - templates/user-management/deployment.yaml
+      - templates/application-management/deployment.yaml
+      - templates/connection-management/deployment.yaml
+      - templates/incident-management/deployment.yaml
+      - templates/alert-listener/deployment.yaml
+      - templates/analytics/deployment.yaml
+      - templates/audit-log/deployment.yaml
+      - templates/scheduler/deployment.yaml
+      - templates/api/deployment.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+      matchMany: true
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content:
+            name: PLUGINS_URL

@@ -1,0 +1,19 @@
+{{- if .Values.api.enabled }}
+{{/* api is the gateway service accounts reach the platform through: it trades
+     the service account key of each request for a JWT at user-management and
+     forwards the request to the backend directly. No secrets — it holds no
+     credentials of its own. It reads its own api_config.yaml and the UI's
+     config.yaml, whose prefixPath tells it which backends exist. */}}
+{{- include "irmy.backendDeployment" (dict
+     "component" "api" "vals" .Values.api "secrets" (list)
+     "configFile" "api_config.yaml" "configComponent" "api"
+     "configTemplates" (list "api/configmap.yaml" "ui/configmap.yaml")
+     "extraVolumes" (list (dict
+        "name" "ui-config"
+        "configMap" (dict "name" (include "irmy.componentName" (dict "component" "ui" "ctx" .)))))
+     "extraVolumeMounts" (list (dict
+        "name" "ui-config" "mountPath" (include "irmy.apiUiConfigLocation" .)
+        "subPath" "config.yaml" "readOnly" true))
+     "ctx" .) }}
+
+{{- end }}

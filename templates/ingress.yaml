@@ -1,0 +1,59 @@
+{{/*
+  Ingresses, when ingress.enabled. Nothing rewrites paths — not these, not the
+  proxy: every backend serves under its own prefix — so no controller-specific
+  annotations are needed to make the chart work.
+    app      app.host        -> proxy              (/: the UI, the backend APIs and
+                                                    every part without a host of its own)
+    alerts   alerts.host     -> alert-listener     (/)
+    plugins  plugins.host    -> plugin-management  (/api/interface only)
+    api      api.host        -> api                (/)
+    mcp      mcp.host        -> api                (/mcp only)
+  A part gets its own Ingress only when it has a host of its own (irmy.parts).
+  The plugins Ingress publishes only the inbound path, so plugin-management's
+  admin API stays behind the proxy; the mcp one only /mcp.
+*/}}
+{{- if .Values.ingress.enabled }}
+{{- $parts := include "irmy.parts" . | fromYaml }}
+{{- $list := list (dict "name" "app" "component" "proxy" "host" .Values.externalAccess.app.host "path" "/") }}
+{{- range $name := list "alerts" "plugins" "api" "mcp" }}
+{{- $p := index $parts $name }}
+{{- if $p.own }}
+{{- $list = append $list (dict "name" $name "component" $p.component "host" $p.host "path" $p.path) }}
+{{- end }}
+{{- end }}
+{{- range $i := $list }}
+{{- $vals := index $.Values.ingress $i.name | default dict }}
+{{- $annotations := merge (deepCopy ($vals.annotations | default dict)) ($.Values.ingress.annotations | default dict) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "irmy.componentName" (dict "component" $i.name "ctx" $) }}
+  namespace: {{ include "irmy.namespace" $ }}
+  labels:
+    {{- include "irmy.componentLabels" (dict "component" $i.component "ctx" $) | nindent 4 }}
+  {{- with $annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with ($vals.className | default $.Values.ingress.className) }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  rules:
+    - host: {{ $i.host | quote }}
+      http:
+        paths:
+          - path: {{ $i.path }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "irmy.componentName" (dict "component" $i.component "ctx" $) }}
+                port:
+                  name: http
+  {{- with $vals.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}

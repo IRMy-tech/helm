@@ -1,0 +1,29 @@
+# The smallest values a release renders with: every required host and Secret name.
+# Shared by the test suites; a test changes only what it is about.
+externalAccess:
+  app:
+    host: irmy.example.com
+
+postgresql:
+  host: postgres.example.internal
+  auth:
+    secretName: irmy-postgresql
+
+rabbitmq:
+  host: rabbitmq.example.internal
+  vhost: irmy
+  auth:
+    secretName: irmy-rabbitmq
+
+redis:
+  host: redis.example.internal
+  auth:
+    secretName: irmy-redis
+
+secrets:
+  jwt:
+    secretName: irmy-jwt
+  hmac:
+    secretName: irmy-hmac
+  encryption:
+    secretName: irmy-encryption

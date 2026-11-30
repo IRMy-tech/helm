@@ -1,0 +1,71 @@
+suite: HorizontalPodAutoscalers and PodDisruptionBudgets
+templates:
+  - templates/hpa.yaml
+  - templates/pdb.yaml
+values:
+  - values/required.yaml
+tests:
+  - it: scales every component on CPU, from its replicas
+    template: templates/hpa.yaml
+    set:
+      autoscaling.enabled: true
+      ui.replicas: 2
+    asserts:
+      - hasDocuments:
+          count: 12
+      - documentSelector:
+          path: metadata.name
+          value: RELEASE-NAME-irmy-ui
+        equal:
+          path: spec.minReplicas
+          value: 2
+      - documentSelector:
+          path: metadata.name
+          value: RELEASE-NAME-irmy-ui
+        lengthEqual:
+          path: spec.metrics
+          count: 1
+
+  - it: scales on memory too when its target is set
+    template: templates/hpa.yaml
+    set:
+      autoscaling.enabled: true
+      autoscaling.targetMemoryUtilizationPercentage: 75
+    documentSelector:
+      path: metadata.name
+      value: RELEASE-NAME-irmy-proxy
+    asserts:
+      - contains:
+          path: spec.metrics
+          content:
+            type: Resource
+            resource:
+              name: memory
+              target:
+                type: Utilization
+                averageUtilization: 75
+
+  - it: leaves api out when it is not deployed
+    template: templates/hpa.yaml
+    set:
+      autoscaling.enabled: true
+      api.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 11
+
+  - it: budgets only components with more than one replica
+    template: templates/pdb.yaml
+    set:
+      podDisruptionBudget.enabled: true
+      podDisruptionBudget.maxUnavailable: 2
+      proxy.replicas: 3
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.maxUnavailable
+          value: 2
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-irmy-proxy

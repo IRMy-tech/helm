@@ -1,0 +1,17 @@
+apiVersion: v2
+name: irmy
+description: >-
+  IRMy — open-source, self-hosted Incident Response Management platform.
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - incident-management
+  - alerting
+  - on-call
+  - irm
+home: https://irmy.tech
+sources:
+  - https://irmy.tech
+maintainers:
+  - name: IRMy Team
